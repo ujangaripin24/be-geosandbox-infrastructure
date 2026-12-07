@@ -1,3 +1,4 @@
+# Setting Network Isolation (UFW / Private Subnet / Security Group)
 Edited app.js
 Edited app.js
 Edited .env.k8s
@@ -68,4 +69,51 @@ curl http://localhost:8000/api/v1/gis/health
 curl http://localhost:8000/api/v1/notif/health
 ```
 
-Silakan dijalankan di terminal, dan kabari jika ada output atau kendala!
+# Setting iptables/DOCKER-USER
+**Tebakan Anda tentang `iptables` 100% tepat!** Anda baru saja menemukan perilaku klasik Kubernetes/K3s di dunia nyata:
+
+### Kenapa `ufw route deny` Masih Tembus dari HP?
+Karena **K3s (`kube-proxy`) menyisipkan chain `KUBE-FORWARD` di baris paling atas tabel `FORWARD`**, tepat **DI ATAS** aturan milik UFW (`ufw-user-forward`):
+
+```text
+Paket dari HP ke :30610
+  └──► nat PREROUTING (KUBE-NODEPORTS: tandai paket 0x4000 & DNAT ke Pod 10.42.x.x:3610)
+        └──► filter FORWARD:
+              1. KUBE-FORWARD ──► Langsung ACCEPT paket bertanda 0x4000! (Tembus!)
+              2. ufw-user-forward (ufw route deny) ──► TIDAK PERNAH TERBACA!
+```
+
+---
+
+### Solusi 100% Pasti Jalan: Blokir di Table `raw PREROUTING` (Dieksekusi SEBELUM K3s!)
+
+Di Linux `iptables`, table **`raw` (`PREROUTING`)** selalu dieksekusi **paling awal**, bahkan **sebelum `KUBE-NODEPORTS` dan Docker menyentuh paket**. Jadi kita bisa memblokir trafik HP/luar sebelum K3s sempat melakukan DNAT:
+
+Jalankan 3 perintah ini di terminal Anda:
+
+```bash
+# 1. Izinkan loopback lokal (akses internal OS sendiri)
+sudo iptables -t raw -A PREROUTING -i lo -p tcp --dport 30610:30640 -j RETURN
+
+# 2. Izinkan HANYA Kong di Docker (subnet 172.16.0.0/12)
+#    (Nanti di VM Multipass, ganti 172.16.0.0/12 dengan <IP_VM_INFRA_KONG>)
+sudo iptables -t raw -A PREROUTING -s 172.16.0.0/12 -p tcp --dport 30610:30640 -j RETURN
+
+# 3. DROP semua sumber lain (HP di Wi-Fi, laptop lain, jaringan luar) yang menembak 30610-30640
+sudo iptables -t raw -A PREROUTING -p tcp --dport 30610:30640 -j DROP
+```
+
+Cek daftar aturannya:
+```bash
+sudo iptables -t raw -L PREROUTING -n -v --line-numbers
+```
+
+---
+
+### Silakan Langsung Tes Ulang dari HP Anda Sekarang:
+1. **`http://10.211.189.31:8000/api/v1/auth/health`** *(lewat Kong)* $\rightarrow$ **200 OK (Tetap jalan normal!)**
+2. **`http://10.211.189.31:30610/api/v1/auth/health`** *(tembak langsung dari HP)* $\rightarrow$ **Langsung muter / Timeout (100% terblokir!)**
+
+*(Catatan: aturan `iptables` di atas langsung aktif tanpa restart apa pun. Jika nanti ingin menyimpannya permanen agar tidak hilang saat laptop/VM reboot, cukup jalankan `sudo apt install -y iptables-persistent && sudo netfilter-persistent save` — dan jika suatu saat ingin menghapusnya lagi, jalankan `sudo iptables -t raw -F PREROUTING`.)*
+
+Coba tes dari HP sekarang, apakah `:30610` sudah langsung terblokir sementara `:8000` tetap lancar?
