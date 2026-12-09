@@ -22,7 +22,7 @@ services:
         strip_path: true
 
   - name: auth-service-geosandbox
-    url: http://10.211.189.31:30610
+    url: http://auth_service_app:3610
     routes:
       - name: auth-service-route
         paths:
@@ -36,12 +36,11 @@ services:
           policy: local
 
   - name: user-service-geosandbox
-    url: http://10.211.189.31:30630
+    url: http://user_service_app:3630
     routes:
       - name: user-service-route
         paths:
           - /api/v1/user
-          - /api/v1/users
         strip_path: false
     plugins:
       - name: rate-limiting
@@ -51,7 +50,7 @@ services:
           policy: local
 
   - name: gis-service-geosandbox
-    url: http://10.211.189.31:30620
+    url: http://gis_service_app:3620
     routes:
       - name: gis-service-route
         paths:
@@ -65,7 +64,7 @@ services:
           policy: local
 
   - name: notif-service-geosandbox
-    url: http://10.211.189.31:30640
+    url: http://notif_service_app:3640
     routes:
       - name: notif-service-route
         paths:
