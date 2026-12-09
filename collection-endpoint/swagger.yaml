@@ -2,26 +2,35 @@ openapi: 3.0.3
 info:
   title: GeoSandbox Microservices API Documentation
   description: >
-    Dokumentasi dan pengujian API untuk seluruh microservices GeoSandbox.
-  version: 1.0.0
+    Dokumentasi lengkap OpenAPI 3.0 dan pengujian seluruh endpoint microservices GeoSandbox
+    (Auth, User, Company, GIS, dan Notification) melalui Kong API Gateway.
+  version: 2.0.0
 
 servers:
   - url: http://localhost:8000
-    description: Kong API Gateway (Global Proxy)
-  - url: http://localhost:3610
-    description: Auth Service (Direct)
-  - url: http://localhost:3620
-    description: GIS Service (Direct)
-  - url: http://localhost:3630
-    description: User Service (Direct)
+    description: Kong API Gateway (Localhost)
+  - url: http://10.211.189.31:8000
+    description: Kong API Gateway (LAN / Host IP)
 
 tags:
   - name: Auth Service
-    description: Endpoints untuk registrasi, aktivasi, autentikasi JWT, profile, dan session management.
-  - name: GIS Service
-    description: Endpoints untuk pengolahan data geospasial, fitur peta, dan GeoJSON.
+    description: Registrasi, aktivasi akun, login, refresh token, reset password, dan logout.
   - name: User Service
-    description: Endpoints untuk manajemen data pengguna dan hak akses.
+    description: Manajemen profil pengguna, foto profil/sampul, dan manajemen role/company oleh SUPERADMIN.
+  - name: User Address & Login History
+    description: Manajemen alamat pengguna dan riwayat login.
+  - name: Company Management
+    description: CRUD master data perusahaan (terintegrasi lintas Auth, User, dan GIS Service).
+  - name: GIS Wilayah & Spatial
+    description: Import & pencarian Provinsi/Kabupaten (Elasticsearch + PostGIS) serta query area spasial.
+  - name: GIS Point Places & Routing
+    description: Manajemen titik lokasi (POI), import CSV, pencarian Nominatim, dan rute OSRM.
+  - name: GIS Project Management
+    description: Manajemen Folder Project, Project Geo, dan Geometry Project berbasis isolasi Company.
+  - name: GIS Multi Geometry
+    description: CRUD koleksi objek multi-geometri GeoJSON.
+  - name: Notification Service
+    description: Health check dan layanan notifikasi real-time WebSocket (Socket.IO).
 
 components:
   securitySchemes:
@@ -29,7 +38,38 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Masukkan Token JWT Akses (didapat setelah login).
+      description: Masukkan JWT Access Token hasil login (tanpa awalan 'Bearer ').
+
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        default: 1
+      description: Nomor halaman
+    SizeParam:
+      name: size
+      in: query
+      schema:
+        type: integer
+        default: 10
+      description: Jumlah data per halaman
+    SearchParam:
+      name: search
+      in: query
+      schema:
+        type: string
+        default: ""
+      description: Kata kunci pencarian
+    UuidPathParam:
+      name: uuid
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: UUID unik entitas
 
 paths:
   # =================================================================
@@ -37,429 +77,329 @@ paths:
   # =================================================================
   /api/v1/auth/health:
     get:
-      tags:
-        - Auth Service
-      summary: Health Check
+      tags: [Auth Service]
+      summary: Health Check Auth Service
       responses:
         "200":
-          description: Auth Service Berhasil Berjalan
-          content:
-            application/json:
-              example:
-                status: 200
-                message: "[SERVICE-AUTH] Server Berhasil Berjalan"
-                date: "2026-09-05T11:05:35"
+          description: Auth Service berjalan normal
+
+  /api/v1/auth/user-login:
+    get:
+      tags: [Auth Service]
+      summary: Get Info Device, IP, & Lokasi Klien
+      responses:
+        "200":
+          description: Informasi IP, device, dan lokasi GeoIP berhasil diambil
 
   /api/v1/auth/register:
     post:
-      tags:
-        - Auth Service
+      tags: [Auth Service]
       summary: Registrasi Pengguna Baru
-      description: Mendaftarkan akun baru dan mengirimkan email token aktivasi.
+      description: Mendaftarkan akun baru dengan role default GUEST dan mengirim email verifikasi.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required:
-                - username
-                - email
-                - password
-                - confPassword
+              required: [username, email, password, confPassword]
               properties:
                 username:
                   type: string
                   example: user001
                 email:
                   type: string
+                  format: email
                   example: user001@gmail.com
                 password:
                   type: string
-                  example: "123456789"
+                  minLength: 8
+                  example: "12345678"
                 confPassword:
                   type: string
-                  example: "123456789"
+                  minLength: 8
+                  example: "12345678"
       responses:
         "201":
-          description: Registrasi Berhasil
-          content:
-            application/json:
-              example:
-                message: Registrasi berhasil. Silakan cek email Anda untuk mengaktifkan akun.
+          description: Registrasi berhasil, cek email untuk aktivasi
         "400":
-          description: Validasi Gagal
-          content:
-            application/json:
-              example:
-                errors:
-                  - type: field
-                    value: user001@gmail.com
-                    msg: email sudah terdaftar
-                    path: email
-                    location: body
+          description: Validasi gagal (email/username sudah terdaftar atau tidak valid)
 
   /api/v1/auth/activation:
     get:
-      tags:
-        - Auth Service
-      summary: Aktivasi Akun
-      description: Mengaktifkan akun pengguna melalui token JWT dari email.
+      tags: [Auth Service]
+      summary: Aktivasi Akun Pengguna
       parameters:
         - name: token
           in: query
           required: true
           schema:
             type: string
-          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+          description: Token JWT aktivasi dari email
       responses:
         "200":
-          description: Akun Berhasil Diaktifkan
-          content:
-            application/json:
-              example:
-                message: Akun berhasil diaktifkan! Silakan login.
+          description: Akun berhasil diaktifkan
         "400":
-          description: Token Tidak Valid / Expired
-          content:
-            application/json:
-              example:
-                errors:
-                  - type: field
-                    value: ""
-                    msg: Link aktivasi tidak valid, kedaluwarsa, atau sudah pernah digunakan
-                    path: token
-                    location: body
+          description: Token tidak valid atau kedaluwarsa
 
-  /api/v1/auth/login:
+  /api/v1/auth/resend-activation:
     post:
-      tags:
-        - Auth Service
-      summary: Login Pengguna
-      description: Autentikasi email & password untuk mendapatkan Access Token & Refresh Token.
+      tags: [Auth Service]
+      summary: Kirim Ulang Email Aktivasi
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required:
-                - email
-                - password
+              required: [email]
               properties:
                 email:
                   type: string
+                  format: email
                   example: user001@gmail.com
-                password:
-                  type: string
-                  example: "123456789"
       responses:
         "200":
-          description: Login Berhasil
-          content:
-            application/json:
-              example:
-                message: Login Sukses
-                data:
-                  token: eyJhbGciOiJIUzI1Ni...
-                  refreshToken: eyJhbGciOiJIUzI1Ni...
-        "401":
-          description: Email / Password Salah atau Akun belum Aktif
+          description: Link aktivasi baru telah dikirim
+        "400":
+          description: Akun sudah diaktifkan atau input tidak valid
+        "404":
+          description: Email tidak terdaftar
 
-  /api/v1/auth/profile:
-    get:
-      tags:
-        - Auth Service
-      summary: Get Profile Pengguna
-      description: Mengambil data detail profil pengguna yang sedang login.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Profile Ditemukan
-          content:
-            application/json:
-              example:
-                message: Profile user
-                data:
-                  uuid: 7c4a1622-6b99-4d69-b1d5-2e11d08e4587
-                  username: user001
-                  email: user001@gmail.com
-                  role: user
-                  isActive: true
-                  createdAt: "2026-09-04T17:00:00.000Z"
-                  updatedAt: "2026-09-04T17:05:00.000Z"
-        "401":
-          description: Unauthorized / Token Expired
-
-  /api/v1/auth/profile/user:
-    get:
-      tags:
-        - Auth Service
-      summary: Get Profile Pengguna
-      description: Mengambil data detail profil pengguna yang sedang login.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Profile Ditemukan
-          content:
-            application/json:
-              example:
-                message: Profile user
-                data:
-                  uuid: 7c4a1622-6b99-4d69-b1d5-2e11d08e4587
-                  username: user001
-                  email: user001@gmail.com
-                  role: user
-                  isActive: true
-                  createdAt: "2026-09-04T17:00:00.000Z"
-                  updatedAt: "2026-09-04T17:05:00.000Z"
-        "401":
-          description: Unauthorized / Token Expired
-
-  /api/v1/auth/profile/admin:
-    get:
-      tags:
-        - Auth Service
-      summary: Get Profile Pengguna
-      description: Mengambil data detail profil pengguna yang sedang login.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Profile Ditemukan
-          content:
-            application/json:
-              example:
-                message: Profile user
-                data:
-                  uuid: 7c4a1622-6b99-4d69-b1d5-2e11d08e4587
-                  username: user001
-                  email: user001@gmail.com
-                  role: user
-                  isActive: true
-                  createdAt: "2026-09-04T17:00:00.000Z"
-                  updatedAt: "2026-09-04T17:05:00.000Z"
-        "401":
-          description: Unauthorized / Token Expired
-
-  /api/v1/auth/refresh-token:
+  /api/v1/auth/login:
     post:
-      tags:
-        - Auth Service
-      summary: Refresh Access Token
-      description: Memperbarui Access Token menggunakan Refresh Token.
+      tags: [Auth Service]
+      summary: Login Pengguna
+      parameters:
+        - name: X-Client-Type
+          in: header
+          required: false
+          schema:
+            type: string
+            enum: [web, mobile]
+            default: web
+          description: Gunakan 'mobile' agar refreshToken ikut dikembalikan di body JSON
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required:
-                - refreshToken
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user001@gmail.com
+                password:
+                  type: string
+                  example: "12345678"
+      responses:
+        "200":
+          description: Login sukses (mengembalikan JWT Access Token)
+        "401":
+          description: Email/password salah atau akun belum diaktifkan
+
+  /api/v1/auth/refresh-token:
+    post:
+      tags: [Auth Service]
+      summary: Perbarui Access Token
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
               properties:
                 refreshToken:
                   type: string
                   example: eyJhbGciOiJIUzI1Ni...
       responses:
         "200":
-          description: Token Refresh Success
-          content:
-            application/json:
-              example:
-                message: Token refresh success
-                data:
-                  token: eyJhbGciOiJIUzI1Ni...
+          description: Access Token baru berhasil diterbitkan
+        "401":
+          description: Refresh token tidak valid atau expired
+        "403":
+          description: Refresh token sudah dicabut / tidak cocok di Redis
+
+  /api/v1/auth/forgot-password:
+    post:
+      tags: [Auth Service]
+      summary: Kirim Link Reset Password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user001@gmail.com
+      responses:
+        "200":
+          description: Link reset password dikirim ke email
+        "404":
+          description: Email tidak terdaftar atau belum aktif
+
+  /api/v1/auth/reset-password:
+    post:
+      tags: [Auth Service]
+      summary: Reset Password Menggunakan Token
+      parameters:
+        - name: token
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Token reset password (dapat juga dikirim di body atau header Authorization)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, confPassword]
+              properties:
+                token:
+                  type: string
+                password:
+                  type: string
+                  minLength: 8
+                  example: "newpass123"
+                confPassword:
+                  type: string
+                  minLength: 8
+                  example: "newpass123"
+      responses:
+        "200":
+          description: Password berhasil diperbarui
+        "400":
+          description: Token tidak valid / kedaluwarsa
+
+  /api/v1/auth/profile:
+    get:
+      tags: [Auth Service]
+      summary: Get Profile Auth Pengguna Saat Ini
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Data profile auth berhasil diambil
+        "401":
+          description: Unauthorized
 
   /api/v1/auth/logout:
     post:
-      tags:
-        - Auth Service
+      tags: [Auth Service]
       summary: Logout Pengguna
-      description: Menghapus session Refresh Token dari Redis Data Cache.
+      description: Menghapus refresh token dari Redis dan cookie browser.
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: Logout Success
-          content:
-            application/json:
-              example:
-                message: Logout success
+          description: Logout berhasil
 
-  # =================================================================
-  # GIS SERVICE ENDPOINTS
-  # =================================================================
-  /api/v1/gis/health:
+  /api/v1/auth/profile/admin:
     get:
-      tags:
-        - GIS Service
-      summary: Health Check
-      responses:
-        "200":
-          description: GIS Service Berhasil Berjalan
-          content:
-            application/json:
-              example:
-                status: 200
-                message: "[SERVICE-GIS] Server Berhasil Berjalan"
-                date: "2026-09-05T11:05:35"
-
-  /api/v1/gis/geojson:
-    get:
-      tags:
-        - GIS Service
-      summary: Get GeoJSON Layer Data
-      description: Mengambil data layer geospasial dalam format standar FeatureCollection GeoJSON.
+      tags: [Auth Service]
+      summary: Cek Akses Role Admin (Auth Service)
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: Data GeoJSON Berhasil Diambil
-          content:
-            application/json:
-              example:
-                type: FeatureCollection
-                features:
-                  - type: Feature
-                    geometry:
-                      type: Point
-                      coordinates: [106.84513, -6.208763]
-                    properties:
-                      name: Monumen Nasional (Monas)
-                      category: Landmark
+          description: Akses admin diizinkan
+        "403":
+          description: Forbidden
+
+  /api/v1/auth/profile/user:
+    get:
+      tags: [Auth Service]
+      summary: Cek Akses Role User (Auth Service)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Akses user diizinkan
+        "403":
+          description: Forbidden
 
   # =================================================================
   # USER SERVICE ENDPOINTS
   # =================================================================
-  /api/v1/user/health:
+  /api/v1/users/health:
     get:
-      tags:
-        - User Service
-      summary: Health Check
+      tags: [User Service]
+      summary: Health Check User Service
       responses:
         "200":
-          description: User Service Berhasil Berjalan
-          content:
-            application/json:
-              example:
-                status: 200
-                message: "[SERVICE-USER] Server Berhasil Berjalan"
-                date: "2026-09-05T11:05:35"
+          description: User Service berjalan normal
 
   /api/v1/users/get-all:
     get:
-      tags:
-        - User Service
+      tags: [User Service]
       summary: List Semua Pengguna
-      description: Mengambil daftar pengguna terdaftar di sistem.
-      security:
-        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
-          description: Daftar Pengguna
-          content:
-            application/json:
-              example:
-                message: List users
-                data:
-                  - uuid: 7c4a1622-6b99-4d69-b1d5-2e11d08e4587
-                    username: user001
-                    email: user001@gmail.com
-                    role: user
-                    isActive: true
-
-  /api/v1/user/profile/user:
-    get:
-      tags:
-        - User Service
-      summary: Get Profile Pengguna
-      description: Mengambil data detail profil pengguna yang sedang login.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Profile Ditemukan
-          content:
-            application/json:
-              example:
-                message: Profile user
-                data:
-                  uuid: 7c4a1622-6b99-4d69-b1d5-2e11d08e4587
-                  username: user001
-                  email: user001@gmail.com
-                  role: user
-                  isActive: true
-                  createdAt: "2026-09-04T17:00:00.000Z"
-                  updatedAt: "2026-09-04T17:05:00.000Z"
-        "401":
-          description: Unauthorized / Token Expired
-
-  /api/v1/user/profile/admin:
-    get:
-      tags:
-        - User Service
-      summary: Get Profile Pengguna
-      description: Mengambil data detail profil pengguna yang sedang login.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Profile Ditemukan
-          content:
-            application/json:
-              example:
-                message: Profile user
-                data:
-                  uuid: 7c4a1622-6b99-4d69-b1d5-2e11d08e4587
-                  username: user001
-                  email: user001@gmail.com
-                  role: user
-                  isActive: true
-                  createdAt: "2026-09-04T17:00:00.000Z"
-                  updatedAt: "2026-09-04T17:05:00.000Z"
-        "401":
-          description: Unauthorized / Token Expired
+          description: Daftar pengguna berhasil diambil
 
   /api/v1/users/detail/{uuid}:
     get:
-      tags:
-        - User Service
-      summary: Get Detail Profile Pengguna
-      description: Mengambil data detail profil pengguna berdasarkan UUID.
+      tags: [User Service]
+      summary: Get Detail Pengguna Berdasarkan UUID
+      security:
+        - bearerAuth: []
       parameters:
-        - name: uuid
-          in: path
-          required: true
-          description: UUID unik milik pengguna
-          schema:
-            type: string
-            format: uuid
+        - $ref: "#/components/parameters/UuidPathParam"
       responses:
         "200":
-          description: Profile Ditemukan
-          content:
-            application/json:
-              example:
-                message: "Get All Users"
-                data:
-                  uuid: "7c4a1622-6b99-4d69-b1d5-2e11d08e4587"
-                  uuid_user: "1a2b3c4d-5e6f..."
-                  username: "user001"
-                  email: "user001@gmail.com"
-                  firstName: "John"
-                  lastName: "Doe"
-                  gender: "male"
-        "500":
-          description: Internal Server Error
+          description: Detail pengguna berhasil diambil
+
+  /api/v1/user/profile/detail:
+    get:
+      tags: [User Service]
+      summary: Get Detail Profil Lengkap (Profil + Alamat + Company)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Detail profil lengkap berhasil diambil
+
+  /api/v1/user/profile/admin:
+    get:
+      tags: [User Service]
+      summary: Cek Akses Role ADMIN (User Service)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Akses ADMIN diizinkan
+        "403":
+          description: Forbidden
+
+  /api/v1/user/profile/user:
+    get:
+      tags: [User Service]
+      summary: Cek Akses Role GUEST (User Service)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Akses GUEST diizinkan
+        "403":
+          description: Forbidden
 
   /api/v1/users/update:
     put:
-      tags:
-        - User Service
-      summary: Update Profile Pengguna
-      description: Memperbarui data profil pengguna berdasarkan UUID. Membutuhkan token autentikasi.
+      tags: [User Service]
+      summary: Update Profil Pribadi Pengguna
+      description: Memperbarui profil pribadi user yang sedang login (role & uuid_company tidak dapat diubah di endpoint ini).
       security:
         - bearerAuth: []
       requestBody:
@@ -471,34 +411,1225 @@ paths:
               properties:
                 username:
                   type: string
+                  example: user001_updated
                 email:
                   type: string
                   format: email
+                  example: user001@gmail.com
                 firstName:
                   type: string
+                  example: John
                 lastName:
                   type: string
+                  example: Doe
                 phone:
                   type: string
+                  example: "081234567890"
                 gender:
                   type: string
+                  enum: ["tidak ada", "pria", "wanita"]
+                  example: pria
                 link_pict:
                   type: string
-              example:
-                username: "user001_updated"
-                email: "user001@gmail.com"
-                firstName: "John"
-                lastName: "Smith"
-                phone: "08123456789"
-                gender: "male"
-                link_pict: "https://example.com"
       responses:
         "200":
-          description: Update Berhasil
-          content:
-            application/json:
-              example:
-                status: 200
-                data: "updated success"
-        "500":
-          description: Internal Server Error
+          description: Profil pengguna berhasil diperbarui dan disinkronkan
+        "400":
+          description: Validasi gagal
+
+  /api/v1/users/manage/{uuid}:
+    put:
+      tags: [User Service]
+      summary: Assign Role & Company Pengguna (Khusus SUPERADMIN)
+      description: Mengubah role dan/atau menetapkan uuid_company milik user target, lalu menyinkronkan ke Auth & GIS Service via RabbitMQ.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum: [SUPERADMIN, ADMIN, USER, GUEST]
+                  example: ADMIN
+                uuid_company:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  example: "7c4a1622-6b99-4d69-b1d5-2e11d08e4587"
+      responses:
+        "200":
+          description: Role dan company user berhasil diperbarui
+        "400":
+          description: Validasi gagal
+        "403":
+          description: Forbidden (hanya SUPERADMIN)
+        "404":
+          description: User tidak ditemukan
+
+  /api/v1/users/upload-profile:
+    put:
+      tags: [User Service]
+      summary: Upload / Ganti Foto Profil ke S3 (RustFS)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Foto profil berhasil diunggah/diperbarui
+        "400":
+          description: File tidak valid atau melebihi 5MB
+
+  /api/v1/users/delete/upload-profile:
+    delete:
+      tags: [User Service]
+      summary: Hapus Foto Profil dari S3 (RustFS)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Foto profil berhasil dihapus
+        "404":
+          description: Foto profil belum tersedia
+
+  /api/v1/users/upload-cover-pics:
+    put:
+      tags: [User Service]
+      summary: Upload / Ganti Foto Sampul ke S3 (RustFS)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Foto sampul berhasil diunggah/diperbarui
+        "400":
+          description: File tidak valid atau melebihi 5MB
+
+  /api/v1/users/delete/upload-conver-pics:
+    delete:
+      tags: [User Service]
+      summary: Hapus Foto Sampul dari S3 (RustFS)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Foto sampul berhasil dihapus
+        "404":
+          description: Foto sampul belum tersedia
+
+  # =================================================================
+  # USER ADDRESS & LOGIN HISTORY ENDPOINTS
+  # =================================================================
+  /api/v1/user/create-address:
+    post:
+      tags: [User Address & Login History]
+      summary: Tambah Alamat Pengguna
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [negara, address, kota, provinsi, kode_pos]
+              properties:
+                negara:
+                  type: string
+                  example: Indonesia
+                address:
+                  type: string
+                  example: Jl. Asia Afrika No. 10
+                kota:
+                  type: string
+                  example: Bandung
+                provinsi:
+                  type: string
+                  example: Jawa Barat
+                kode_pos:
+                  type: string
+                  example: "40111"
+      responses:
+        "201":
+          description: Alamat berhasil ditambahkan
+        "400":
+          description: Validasi gagal
+
+  /api/v1/user/address:
+    get:
+      tags: [User Address & Login History]
+      summary: Get Daftar Alamat Pengguna Saat Ini
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Daftar alamat berhasil diambil
+
+  /api/v1/user/address/delete/{uuid}:
+    delete:
+      tags: [User Address & Login History]
+      summary: Hapus Alamat Pengguna
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Alamat berhasil dihapus
+        "403":
+          description: Bukan pemilik alamat
+        "404":
+          description: Alamat tidak ditemukan
+
+  /api/v1/users/login-history:
+    get:
+      tags: [User Address & Login History]
+      summary: Get Riwayat Login Pengguna
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+      responses:
+        "200":
+          description: Riwayat login berhasil diambil
+
+  /api/v1/user/login-history:
+    get:
+      tags: [User Address & Login History]
+      summary: Get Riwayat Login Pengguna (Alias)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+      responses:
+        "200":
+          description: Riwayat login berhasil diambil
+
+  # =================================================================
+  # COMPANY MANAGEMENT ENDPOINTS
+  # =================================================================
+  /api/v1/users/company/create:
+    post:
+      tags: [Company Management]
+      summary: Buat Perusahaan Baru (SUPERADMIN / ADMIN)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, address]
+              properties:
+                name:
+                  type: string
+                  example: PT GeoSandbox Nusantara
+                address:
+                  type: string
+                  example: Jl. Sudirman No. 1, Jakarta
+                link_location_company:
+                  type: string
+                  format: uri
+                  example: https://maps.google.com/?q=-6.2088,106.8456
+                instagram:
+                  type: string
+                  example: "@geosandbox"
+                tiktok:
+                  type: string
+                  example: "@geosandbox"
+                facebook:
+                  type: string
+                  example: geosandbox.official
+                website:
+                  type: string
+                  format: uri
+                  example: https://geosandbox.id
+      responses:
+        "201":
+          description: Company berhasil ditambahkan dan disinkronkan ke Auth & GIS
+        "400":
+          description: Validasi gagal atau nama perusahaan duplikat
+        "403":
+          description: Forbidden (hanya SUPERADMIN/ADMIN)
+
+  /api/v1/users/company/get-all:
+    get:
+      tags: [Company Management]
+      summary: Get Daftar Semua Perusahaan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: Data company berhasil diambil
+
+  /api/v1/users/company/detail/{uuid}:
+    get:
+      tags: [Company Management]
+      summary: Get Detail Perusahaan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Detail company berhasil diambil
+        "400":
+          description: Format UUID tidak valid
+        "404":
+          description: Company tidak ditemukan
+
+  /api/v1/users/company/update/{uuid}:
+    put:
+      tags: [Company Management]
+      summary: Update Data Perusahaan (SUPERADMIN / ADMIN)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                address:
+                  type: string
+                link_location_company:
+                  type: string
+                  format: uri
+                instagram:
+                  type: string
+                tiktok:
+                  type: string
+                facebook:
+                  type: string
+                website:
+                  type: string
+                  format: uri
+      responses:
+        "200":
+          description: Company berhasil diperbarui
+        "400":
+          description: Validasi gagal
+        "403":
+          description: Forbidden (hanya SUPERADMIN/ADMIN)
+        "404":
+          description: Company tidak ditemukan
+
+  /api/v1/users/company/delete/{uuid}:
+    delete:
+      tags: [Company Management]
+      summary: Hapus Perusahaan (SUPERADMIN / ADMIN)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Company berhasil dihapus
+        "403":
+          description: Forbidden (hanya SUPERADMIN/ADMIN)
+        "404":
+          description: Company tidak ditemukan
+
+  # =================================================================
+  # GIS WILAYAH & SPATIAL ENDPOINTS
+  # =================================================================
+  /api/v1/gis/health:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Health Check GIS Service
+      responses:
+        "200":
+          description: GIS Service berjalan normal
+
+  /api/v1/gis/provinsi/import:
+    post:
+      tags: [GIS Wilayah & Spatial]
+      summary: Import GeoJSON Provinsi (PostGIS + Elasticsearch Sync)
+      parameters:
+        - name: replace
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Jika true, menghapus data provinsi yang tidak ada di file import
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Data provinsi berhasil diimport
+
+  /api/v1/gis/provinsi/get-all:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get All Provinsi (GeoJSON + Elasticsearch Search & Did-You-Mean)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: FeatureCollection provinsi berhasil diambil
+
+  /api/v1/gis/provinsi/detail/code/{kode_provinsi}:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get Detail Provinsi Berdasarkan Kode
+      parameters:
+        - name: kode_provinsi
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "32"
+      responses:
+        "200":
+          description: Detail provinsi ditemukan
+        "404":
+          description: Provinsi tidak ditemukan
+
+  /api/v1/gis/provinsi/detail/name:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Cari Nama Provinsi Ringan (Tanpa Geometri)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: Daftar nama provinsi berhasil diambil
+
+  /api/v1/gis/kabupaten/import:
+    post:
+      tags: [GIS Wilayah & Spatial]
+      summary: Import GeoJSON Kabupaten/Wilayah (PostGIS + Elasticsearch Sync)
+      parameters:
+        - name: replace
+          in: query
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Data kabupaten berhasil diimport
+
+  /api/v1/gis/kabupaten/get-all:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get All Kabupaten (GeoJSON + Elasticsearch Search & Did-You-Mean)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: FeatureCollection kabupaten berhasil diambil
+
+  /api/v1/gis/kabupaten/detail/detail/{code}:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get Detail Kabupaten Berdasarkan Object ID
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        "200":
+          description: Detail kabupaten ditemukan
+        "404":
+          description: Kabupaten tidak ditemukan
+
+  /api/v1/gis/selected-area/kecamatan/{kode_provinsi}:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get Daftar Kabupaten/Kecamatan Berdasarkan Kode Provinsi
+      parameters:
+        - name: kode_provinsi
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "32"
+      responses:
+        "200":
+          description: Data area berhasil diambil
+
+  /api/v1/gis/selected-area/kecamatan-area/{kode_provinsi}:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get Poligon Area Kabupaten/Kecamatan Berdasarkan Kode Provinsi
+      parameters:
+        - name: kode_provinsi
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "32"
+      responses:
+        "200":
+          description: FeatureCollection area berhasil diambil
+
+  /api/v1/gis/selected-area/points/bbox:
+    get:
+      tags: [GIS Wilayah & Spatial]
+      summary: Get Point Places di Dalam Bounding Box (BBOX)
+      parameters:
+        - name: minLng
+          in: query
+          required: true
+          schema:
+            type: number
+          example: 106.5
+        - name: minLat
+          in: query
+          required: true
+          schema:
+            type: number
+          example: -7.2
+        - name: maxLng
+          in: query
+          required: true
+          schema:
+            type: number
+          example: 108.0
+        - name: maxLat
+          in: query
+          required: true
+          schema:
+            type: number
+          example: -6.0
+      responses:
+        "200":
+          description: Daftar titik lokasi dalam bounding box berhasil diambil
+
+  # =================================================================
+  # GIS POINT PLACES & ROUTING ENDPOINTS
+  # =================================================================
+  /api/v1/gis/point/add:
+    post:
+      tags: [GIS Point Places & Routing]
+      summary: Tambah Titik Lokasi (Point Place)
+      description: Menyimpan titik koordinat ke PostGIS, menyinkronkan ke Elasticsearch, dan mengirim notifikasi via RabbitMQ.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name_place, kode_kabupaten, longitude, latitude]
+              properties:
+                name_place:
+                  type: string
+                  example: Gedung Sate
+                description:
+                  type: string
+                  example: Ikon Kota Bandung
+                kode_kabupaten:
+                  type: string
+                  example: "32.73"
+                longitude:
+                  type: number
+                  example: 107.6186
+                latitude:
+                  type: number
+                  example: -6.9025
+      responses:
+        "201":
+          description: Point place berhasil dibuat
+        "400":
+          description: Koordinat di luar batas wilayah atau validasi gagal
+        "404":
+          description: Kode kabupaten tidak ditemukan
+
+  /api/v1/gis/point/upload-csv:
+    post:
+      tags: [GIS Point Places & Routing]
+      summary: Import Batch Titik Lokasi via File CSV
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Impor CSV selesai (mengembalikan ringkasan berhasil, duplikat, dan error)
+        "400":
+          description: File CSV tidak valid atau kosong
+
+  /api/v1/gis/point/get-all:
+    get:
+      tags: [GIS Point Places & Routing]
+      summary: Get All Point Places (Redis Cache + Elasticsearch + PostGIS Fallback)
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: FeatureCollection point places beserta field suggestion berhasil diambil
+
+  /api/v1/gis/point/update/{uuid}:
+    put:
+      tags: [GIS Point Places & Routing]
+      summary: Update Titik Lokasi (Point Place)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name_place:
+                  type: string
+                description:
+                  type: string
+                kode_kabupaten:
+                  type: string
+                longitude:
+                  type: number
+                latitude:
+                  type: number
+      responses:
+        "200":
+          description: Point place berhasil diperbarui
+
+  /api/v1/gis/point/search-nominatim:
+    get:
+      tags: [GIS Point Places & Routing]
+      summary: Cari Alamat / Lokasi via Nominatim
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+          example: Alun-alun Bandung
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [geojson, jsonv2]
+            default: geojson
+        - name: viewbox
+          in: query
+          schema:
+            type: string
+        - name: bounded
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Hasil pencarian alamat Nominatim berhasil diambil
+
+  /api/v1/gis/point/direction-osrm:
+    get:
+      tags: [GIS Point Places & Routing]
+      summary: Hitung Rute Perjalanan via OSRM
+      parameters:
+        - name: startLat
+          in: query
+          schema:
+            type: number
+        - name: startLon
+          in: query
+          schema:
+            type: number
+        - name: endLat
+          in: query
+          schema:
+            type: number
+        - name: endLon
+          in: query
+          schema:
+            type: number
+        - name: profile
+          in: query
+          schema:
+            type: string
+            enum: [driving, walking, cycling]
+            default: driving
+      responses:
+        "200":
+          description: Data rute GeoJSON berhasil diambil
+
+  /api/v1/gis/point/direction-two-point:
+    get:
+      tags: [GIS Point Places & Routing]
+      summary: Hitung Rute 2 Titik (Origin & Destination) via OSRM
+      parameters:
+        - name: start_lat
+          in: query
+          required: true
+          schema:
+            type: number
+          example: -6.9025
+        - name: start_lon
+          in: query
+          required: true
+          schema:
+            type: number
+          example: 107.6186
+        - name: end_lat
+          in: query
+          required: true
+          schema:
+            type: number
+          example: -6.9175
+        - name: end_lon
+          in: query
+          required: true
+          schema:
+            type: number
+          example: 107.6191
+        - name: profile
+          in: query
+          schema:
+            type: string
+            enum: [driving, walking, cycling]
+            default: driving
+      responses:
+        "200":
+          description: Data rute 2 titik berhasil diambil
+
+  /api/v1/gis/point/direction-multiple-point:
+    get:
+      tags: [GIS Point Places & Routing]
+      summary: Hitung Rute Multi-Waypoint via Query String
+      parameters:
+        - name: points
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Koordinat dipisah titik koma (lon,lat;lon,lat;...) atau JSON array
+        - name: profile
+          in: query
+          schema:
+            type: string
+            enum: [driving, walking, cycling]
+            default: driving
+      responses:
+        "200":
+          description: Data rute multi-waypoint berhasil diambil
+    post:
+      tags: [GIS Point Places & Routing]
+      summary: Hitung Rute Multi-Waypoint via JSON Body
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [points]
+              properties:
+                profile:
+                  type: string
+                  enum: [driving, walking, cycling]
+                  default: driving
+                points:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      lat:
+                        type: number
+                      lon:
+                        type: number
+                  example:
+                    - lat: -6.9025
+                      lon: 107.6186
+                    - lat: -6.9175
+                      lon: 107.6191
+                    - lat: -6.9218
+                      lon: 107.6071
+      responses:
+        "200":
+          description: Data rute multi-waypoint berhasil diambil
+
+  # =================================================================
+  # GIS PROJECT MANAGEMENT ENDPOINTS (COMPANY-SCOPED)
+  # =================================================================
+  /api/v1/gis/folder-project/create:
+    post:
+      tags: [GIS Project Management]
+      summary: Buat Folder Project Baru
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: Pemetaan Infrastruktur 2026
+                detail:
+                  type: string
+                  example: Folder proyek pemetaan area Jawa Barat
+      responses:
+        "201":
+          description: Folder project berhasil dibuat
+
+  /api/v1/gis/folder-project/get-all:
+    get:
+      tags: [GIS Project Management]
+      summary: Get Daftar Folder Project (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: Daftar folder project milik company berhasil diambil
+
+  /api/v1/gis/folder-project/get/{uuid}:
+    get:
+      tags: [GIS Project Management]
+      summary: Get Detail Folder Project (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Detail folder project ditemukan
+        "403":
+          description: Berbeda company
+        "404":
+          description: Folder tidak ditemukan
+
+  /api/v1/gis/folder-project/update/{uuid}:
+    put:
+      tags: [GIS Project Management]
+      summary: Update Folder Project (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                detail:
+                  type: string
+      responses:
+        "200":
+          description: Folder project berhasil diperbarui
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/folder-project/delete/{uuid}:
+    delete:
+      tags: [GIS Project Management]
+      summary: Hapus Folder Project (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Folder project berhasil dihapus
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/project-geo/create:
+    post:
+      tags: [GIS Project Management]
+      summary: Buat Project Geo di Dalam Folder (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, uuid_folder, kode_provinsi, kode_kabupaten]
+              properties:
+                name:
+                  type: string
+                  example: Survey Jaringan Jalan Bandung
+                detail:
+                  type: string
+                uuid_folder:
+                  type: string
+                  format: uuid
+                kode_provinsi:
+                  type: string
+                  example: "32"
+                kode_kabupaten:
+                  type: string
+                  example: "32.73"
+      responses:
+        "201":
+          description: Project geo berhasil dibuat
+        "403":
+          description: Folder berasal dari company berbeda
+
+  /api/v1/gis/project-geo/get-all:
+    get:
+      tags: [GIS Project Management]
+      summary: Get Daftar Project Geo (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+        - name: uuid_folder
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Filter berdasarkan UUID folder project
+      responses:
+        "200":
+          description: Daftar project geo milik company berhasil diambil
+
+  /api/v1/gis/project-geo/get/{uuid}:
+    get:
+      tags: [GIS Project Management]
+      summary: Get Detail Project Geo (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Detail project geo ditemukan
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/project-geo/update/{uuid}:
+    put:
+      tags: [GIS Project Management]
+      summary: Update Project Geo (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                detail:
+                  type: string
+                kode_provinsi:
+                  type: string
+                kode_kabupaten:
+                  type: string
+      responses:
+        "200":
+          description: Project geo berhasil diperbarui
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/project-geo/delete/{uuid}:
+    delete:
+      tags: [GIS Project Management]
+      summary: Hapus Project Geo (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Project geo berhasil dihapus
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/geometry-project/add:
+    post:
+      tags: [GIS Project Management]
+      summary: Tambah Geometri ke Project Geo (Validasi Batas Kabupaten + Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uuid_project_geo]
+              properties:
+                uuid_project_geo:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  example: Area Zona A
+                detail:
+                  type: string
+                geometry:
+                  type: object
+                  example:
+                    type: Point
+                    coordinates: [107.6186, -6.9025]
+      responses:
+        "201":
+          description: Geometri berhasil disimpan
+        "400":
+          description: Geometri berada di luar batas wilayah kabupaten
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/geometry-project/project/{uuid_project_geo}:
+    get:
+      tags: [GIS Project Management]
+      summary: Get Semua Geometri dalam 1 Project Geo (FeatureCollection)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: uuid_project_geo
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: FeatureCollection geometri project berhasil diambil
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/geometry-project/get/{uuid}:
+    get:
+      tags: [GIS Project Management]
+      summary: Get Detail 1 Geometri Project
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Detail geometri ditemukan
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/geometry-project/update/{uuid}:
+    put:
+      tags: [GIS Project Management]
+      summary: Update Geometri Project (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                detail:
+                  type: string
+                geometry:
+                  type: object
+      responses:
+        "200":
+          description: Geometri project berhasil diperbarui
+        "403":
+          description: Berbeda company
+
+  /api/v1/gis/geometry-project/delete/{uuid}:
+    delete:
+      tags: [GIS Project Management]
+      summary: Hapus Geometri Project (Scoped ke 1 Company)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Geometri project berhasil dihapus
+        "403":
+          description: Berbeda company
+
+  # =================================================================
+  # GIS MULTI GEOMETRY ENDPOINTS
+  # =================================================================
+  /api/v1/gis/multi-geom/create:
+    post:
+      tags: [GIS Multi Geometry]
+      summary: Buat Multi Geometry Baru
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                detail:
+                  type: string
+                geometry:
+                  type: object
+      responses:
+        "201":
+          description: Multi geometry berhasil dibuat
+
+  /api/v1/gis/multi-geom/get-all:
+    get:
+      tags: [GIS Multi Geometry]
+      summary: Get Semua Multi Geometry
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/SizeParam"
+        - $ref: "#/components/parameters/SearchParam"
+      responses:
+        "200":
+          description: Daftar multi geometry berhasil diambil
+
+  /api/v1/gis/multi-geom/get/{uuid}:
+    get:
+      tags: [GIS Multi Geometry]
+      summary: Get Detail Multi Geometry
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Detail multi geometry ditemukan
+
+  /api/v1/gis/multi-geom/update/{uuid}:
+    put:
+      tags: [GIS Multi Geometry]
+      summary: Update Multi Geometry
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                detail:
+                  type: string
+                geometry:
+                  type: object
+      responses:
+        "200":
+          description: Multi geometry berhasil diperbarui
+
+  /api/v1/gis/multi-geom/delete/{uuid}:
+    delete:
+      tags: [GIS Multi Geometry]
+      summary: Hapus Multi Geometry
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UuidPathParam"
+      responses:
+        "200":
+          description: Multi geometry berhasil dihapus
+
+  # =================================================================
+  # NOTIFICATION SERVICE ENDPOINTS
+  # =================================================================
+  /api/v1/notif/health:
+    get:
+      tags: [Notification Service]
+      summary: Health Check Notification Service
+      description: Endpoint health untuk Notification Service (Socket.IO tersedia pada path /api/v1/notif/socket.io).
+      responses:
+        "200":
+          description: Notification Service berjalan normal
